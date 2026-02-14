@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Mass Shift: Mode Selection</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;900&display=swap" rel="stylesheet">
+    <style>
+        body { margin: 0; background: #050508; color: #fff; font-family: 'Orbitron', sans-serif; overflow: hidden; touch-action: none; }
+        #game-container { position: relative; width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; perspective: 1500px; }
+        canvas { background: #000; box-shadow: 0 0 100px rgba(0,217,255,0.15); }
+        #ui { position: absolute; top: 20px; width: 100%; display: flex; justify-content: space-around; align-items: center; z-index: 10; }
+        .stat { font-size: 0.9rem; color: #00d9ff; }
+        #heat-container { width: 200px; height: 10px; background: #222; border: 1px solid #444; position: relative; }
+        #heat-fill { width: 0%; height: 100%; background: #ffaa00; transition: width 0.1s; }
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 100; backdrop-filter: blur(10px); }
+        
+        /* Mode Selection Styling */
+        #mode-selection { display: flex; flex-direction: column; gap: 20px; }
+        .mode-btn { 
+            width: 280px; padding: 20px; 
+            background: rgba(0, 217, 255, 0.1); 
+            border: 2px solid #00d9ff; 
+            color: #00d9ff; 
+            font-family: 'Orbitron'; 
+            font-size: 1.1rem; 
+            cursor: pointer;
+            transform: translateX(100vw); /* Start off-screen */
+            transition: transform 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275), background 0.3s;
+        }
+        .mode-btn:hover { background: #00d9ff; color: #000; box-shadow: 0 0 20px #00d9ff; }
+        .mode-btn.show { transform: translateX(0); }
+
+        .hidden { display: none !important; }
+        #jammed-msg { color: #ff0044; position: absolute; top: 40px; font-weight: bold; visibility: hidden; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <span class="stat">TILT: <span id="tilt-val">0</span>°</span>
+    <div style="text-align: center;">
+        <span class="stat">GEAR HEAT</span>
+        <div id="heat-container"><div id="heat-fill"></div></div>
+        <div id="jammed-msg">GEARS JAMMED!</div>
+    </div>
+    <span class="stat">MASS: <span id="mass-val">100</span>%</span>
+</div>
+
+<div id="start-screen" class="overlay">
+    <h1 style="color:#00d9ff; letter-spacing: 12px;">MASS SHIFT</h1>
+    <button class="mode-btn show" style="transform:none" onclick="showModes()">INITIALIZE SYSTEM</button>
+</div>
+
+<div id="mode-screen" class="overlay hidden">
+    <h2 style="color:#00d9ff; margin-bottom: 30px;">SELECT OPERATING MODE</h2>
+    <div id="mode-selection">
+        <button class="mode-btn" id="m1" onclick="setMode('NORMAL')">STABILITY DRIVE</button>
+        <button class="mode-btn" id="m2" onclick="setMode('HEAVY')">NEUTRON MASS</button>
+        <button class="mode-btn" id="m3" onclick="setMode('OVERCLOCK')">VOID VELOCITY</button>
+    </div>
+</div>
+
+<div id="fail-screen" class="overlay hidden">
+    <h1 id="fail-cause" style="color:#ff0044;">SYSTEM FAILURE</h1>
+    <button class="mode-btn show" style="transform:none" onclick="location.reload()">REBOOT</button>
+</div>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const CANVAS_W = 600; const CANVAS_H = 800;
+    canvas.width = CANVAS_W; canvas.height = CANVAS_H;
+
+    const VANISHING_Y = 250;
+    const ROAD_BOTTOM_W = 550;
+    const ROAD_TOP_W = 50;
+
+    let gameState = "MENU";
+    let gameMode = "NORMAL";
+    let player = { lane: 1, targetLane: 1, y: 700, mass: 1, heat: 0, jammed: false };
+    let obstacles = [];
+    let boardTilt = 0;
+    let gameTime = 0;
+
+    // POPPING LOGIC
+    function showModes() {
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('mode-screen').classList.remove('hidden');
+        
+        // Staggered popping animation
+        setTimeout(() => document.getElementById('m1').classList.add('show'), 100);
+        setTimeout(() => document.getElementById('m2').classList.add('show'), 300);
+        setTimeout(() => document.getElementById('m3').classList.add('show'), 500);
+    }
+
+    function setMode(mode) {
+        gameMode = mode;
+        startGame();
+    }
+
+    function startGame() {
+        player = { lane: 1, targetLane: 1, y: 700, mass: 1, heat: 0, jammed: false };
+        obstacles = []; boardTilt = 0; gameTime = 0;
+        
+        // Mode modifiers
+        if (gameMode === "HEAVY") player.mass = 1.5;
+        
+        gameState = "PLAY";
+        document.querySelectorAll('.overlay').forEach(el => el.classList.add('hidden'));
+    }
+
+    window.onkeydown = (e) => {
+        if (gameState !== "PLAY" || player.jammed) return;
+        let moved = false;
+        if ((e.key === "ArrowLeft" || e.key === "a") && player.targetLane > 0) {
+            player.targetLane--; moved = true;
+        }
+        if ((e.key === "ArrowRight" || e.key === "d") && player.targetLane < 2) {
+            player.targetLane++; moved = true;
+        }
+
+        if (moved) {
+            player.heat += (gameMode === "OVERCLOCK" ? 35 : 25);
+            if (player.heat >= 100) {
+                player.jammed = true;
+                player.heat = 100;
+                document.getElementById('jammed-msg').style.visibility = "visible";
+                document.getElementById('heat-fill').style.background = "#ff0044";
+            }
+        }
+    };
+
+    function getScreenCoords(lane, yPos) {
+        let normY = (yPos - VANISHING_Y) / (CANVAS_H - VANISHING_Y);
+        let currentRoadWidth = ROAD_TOP_W + (ROAD_BOTTOM_W - ROAD_TOP_W) * normY;
+        let roadLeft = (CANVAS_W - currentRoadWidth) / 2;
+        let laneWidth = currentRoadWidth / 3;
+        return { x: roadLeft + (lane * laneWidth) + (laneWidth / 2), scale: normY };
+    }
+
+    function update() {
+        if (gameState !== "PLAY") return;
+        gameTime += 0.02;
+
+        if (player.heat > 0) {
+            player.heat -= player.jammed ? 0.5 : 1.5;
+            if (player.heat <= 0) {
+                player.heat = 0; player.jammed = false;
+                document.getElementById('jammed-msg').style.visibility = "hidden";
+                document.getElementById('heat-fill').style.background = "#ffaa00";
+            }
+        }
+
+        // TILT & MASS (Modified by Mode)
+        let tiltSpeed = gameMode === "HEAVY" ? 0.02 : 0.012;
+        if (player.targetLane === 1) {
+            player.mass -= 0.002;
+            boardTilt *= 0.95;
+        } else {
+            boardTilt += (player.targetLane - 1) * (player.mass * tiltSpeed);
+        }
+
+        // OBSTACLES (Speed modified by mode)
+        let speedMult = gameMode === "OVERCLOCK" ? 0.025 : 0.012;
+        if (Math.random() < 0.05) obstacles.push({ lane: Math.floor(Math.random() * 3), z: 0 });
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            obstacles[i].z += speedMult + (gameTime * 0.0001);
+            if (obstacles[i].z > 0.85 && obstacles[i].z < 0.95 && obstacles[i].lane === player.targetLane) {
+                if (player.targetLane !== 1) player.mass += 0.25;
+                obstacles.splice(i, 1);
+            } else if (obstacles[i].z > 1.2) {
+                obstacles.splice(i, 1);
+            }
+        }
+
+        if (Math.abs(boardTilt) > 1.5) triggerFail("TIPPED OVER");
+        if (player.mass < 0.4) triggerFail("DISSIPATED");
+
+        document.getElementById('tilt-val').innerText = (boardTilt * 40).toFixed(0);
+        document.getElementById('mass-val').innerText = (player.mass * 100).toFixed(0);
+        document.getElementById('heat-fill').style.width = player.heat + "%";
+        canvas.style.transform = `rotate(${boardTilt * 10}deg)`;
+    }
+
+    function triggerFail(msg) {
+        gameState = "FAIL";
+        document.getElementById('fail-cause').innerText = msg;
+        document.getElementById('fail-screen').classList.remove('hidden');
+    }
+
+    function draw() {
+        ctx.fillStyle = "#000"; ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        ctx.strokeStyle = "#00d9ff";
+        for (let i = 0; i <= 3; i++) {
+            let xTop = (CANVAS_W - ROAD_TOP_W) / 2 + (i * ROAD_TOP_W / 3);
+            let xBottom = (CANVAS_W - ROAD_BOTTOM_W) / 2 + (i * ROAD_BOTTOM_W / 3);
+            ctx.beginPath(); ctx.globalAlpha = 0.2; ctx.moveTo(xTop, VANISHING_Y); ctx.lineTo(xBottom, CANVAS_H); ctx.stroke();
+        }
+
+        obstacles.forEach(o => {
+            let sY = VANISHING_Y + (o.z * (CANVAS_H - VANISHING_Y));
+            let c = getScreenCoords(o.lane, sY);
+            let size = 50 * c.scale;
+            ctx.globalAlpha = c.scale; ctx.fillStyle = "#ff0044";
+            ctx.fillRect(c.x - size/2, sY - size/2, size, size);
+        });
+
+        let pC = getScreenCoords(player.targetLane, player.y);
+        let pSize = (40 * player.mass) * pC.scale;
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = player.jammed ? "#ff0044" : "#fff";
+        ctx.fillRect(pC.x - pSize/2, player.y - 20, pSize, 40 * pC.scale);
+
+        update();
+        requestAnimationFrame(draw);
+    }
+    draw();
+</script>
+</body>
+</html>
